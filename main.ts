@@ -28,9 +28,9 @@ const MAX_PLACEMENTS = 384;
 const PROBE_TRIES_PER_CELL = 2;
 /** Probe tries with no fix at all before probing is abandoned for a puzzle. */
 const PROBE_DRY_SPELL = 1500;
-/** DFS nodes allowed per puzzle: a base allowance plus a per-cell allowance. */
-const DFS_NODES_BASE = 4000;
-const DFS_NODES_PER_CELL = 2;
+/** Shorter dry spell for the big puzzles, whose trials cost the most. */
+const PROBE_DRY_SPELL_BIG = 600;
+
 interface Puzzle {
   width: number;
   height: number;
@@ -366,6 +366,10 @@ class NonogramSolver {
    * puzzles where probing does bite, fixes come thick from the start.
    */
   private probe(grid: Int8Array, tryBudget: number): number {
+    // Big puzzles get a shorter dry spell: their probe trials each cascade
+    // over long lines, so fifteen hundred fruitless tries cost seconds that
+    // the run's wall budget cannot spare, for fixes that never came.
+    const drySpell = grid.length > 2500 ? PROBE_DRY_SPELL_BIG : PROBE_DRY_SPELL;
     let tries = 0;
     let sinceFix = 0;
     let changed = true;
@@ -373,7 +377,7 @@ class NonogramSolver {
       changed = false;
       for (let i = 0; i < grid.length; i++) {
         if (grid[i] !== UNKNOWN) continue;
-        if (tries >= tryBudget || sinceFix >= PROBE_DRY_SPELL) return 1;
+        if (tries >= tryBudget || sinceFix >= drySpell) return 1;
         const t1 = grid.slice();
         t1[i] = FILLED;
         tries++;
@@ -387,7 +391,7 @@ class NonogramSolver {
           sinceFix = 0;
           break;
         }
-        if (tries >= tryBudget || sinceFix >= PROBE_DRY_SPELL) return 1;
+        if (tries >= tryBudget || sinceFix >= drySpell) return 1;
         const t2 = grid.slice();
         t2[i] = EMPTY;
         tries++;
@@ -524,29 +528,20 @@ class NonogramSolver {
    */
   private dfsBudget(cells: number): number {
     if (cells <= 1200) return 20000;
-    if (cells <= 2500) return 3000;
-    return 1000;
+    if (cells <= 2500) return 1500;
+    return 400;
   }
 
   solve(): Int8Array {
     const cells = this.w * this.h;
     const grid = new Int8Array(cells);
-    const dbg = process.env.MAKEFUN_DEBUG === '1';
-    const unknowns = (): number => {
-      let u = 0;
-      for (let i = 0; i < grid.length; i++) if (grid[i] === UNKNOWN) u++;
-      return u;
-    };
     if (this.propagate(grid) !== 1) return grid;
-    if (dbg) console.error(`[dbg] ${this.w}x${this.h} after line-solve unknowns=${unknowns()}`);
     const tryBudget = PROBE_TRIES_PER_CELL * cells;
     if (this.probe(grid, tryBudget) === 0) return grid;
-    if (dbg) console.error(`[dbg] after probe unknowns=${unknowns()} nodes=${this.nodes}`);
     if (this.propagate(grid) === 2) return grid;
     this.nodes = 0;
     const nodeBudget = this.dfsBudget(cells);
-    const ok = this.dfs(grid, nodeBudget);
-    if (dbg) console.error(`[dbg] dfs ok=${ok} nodes=${this.nodes} unknowns=${unknowns()}`);
+    this.dfs(grid, nodeBudget);
     return grid;
   }
 }
